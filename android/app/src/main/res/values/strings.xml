@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Crate Squad</string>
+    <string name="title_activity_main">Crate Squad</string>
+    <string name="package_name">com.cratesquad.demo</string>
+    <string name="custom_url_scheme">com.cratesquad.demo</string>
+</resources>
