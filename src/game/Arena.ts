@@ -1,311 +1,491 @@
 import * as THREE from 'three';
 import {
+  createCliffRockTexture,
+  createCrateTexture,
+  createGrassTexture,
+  createPadBorderTexture,
+  createWaterTexture,
+} from './Textures';
+import {
   ARENA_HALF_D,
   ARENA_HALF_W,
-  ArenaObstacle,
+  ArenaPlatform,
   BASE_MAX_HP,
   CrateKind,
+  MAX_UNITS_PER_TEAM,
   PadSlot,
   RecipeEvaluation,
   RecipeType,
+  TEAM_PALETTES,
   Team,
+  TeamPaletteId,
 } from './types';
 
 export interface BaseStructure {
   team: Team;
+  paletteId: TeamPaletteId;
   corePos: THREE.Vector3;
   padCenter: THREE.Vector3;
   hp: number;
   maxHp: number;
   coreMesh: THREE.Group;
-  coreCrystal: THREE.Mesh;
+  roofFlag: THREE.Mesh;
   padGroup: THREE.Group;
+  padBorderMesh: THREE.Mesh;
   padSlots: PadSlot[];
   padCrateMeshes: THREE.Group[];
-  padSlotCoords: THREE.Vector3[];
   destroyed: boolean;
 }
 
+export interface TreeProp {
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  shakeTimer: number;
+  cooldown: number;
+}
+
+const stdCrateTex = createCrateTexture(false);
+const superCrateTex = createCrateTexture(true);
+
 export class Arena {
   public readonly group = new THREE.Group();
-  public readonly obstacles: ArenaObstacle[] = [];
-  public readonly bases: Record<Team, BaseStructure>;
+  public readonly platforms: ArenaPlatform[] = [];
+  public readonly trees: TreeProp[] = [];
+  public bases!: Record<Team, BaseStructure>;
+  private waterTex: THREE.CanvasTexture;
 
-  constructor() {
-    this.buildFloorAndWalls();
-    this.buildCoverObstacles();
-    this.bases = {
-      blue: this.createBase('blue', -22),
-      red: this.createBase('red', 22),
-    };
+  constructor(playerColor: TeamPaletteId = 'blue', enemyColor: TeamPaletteId = 'yellow') {
+    this.waterTex = createWaterTexture();
+    this.buildSkyAndGround();
+    this.buildRiverAndHills();
+    this.buildTrees();
+    this.rebuildBases(playerColor, enemyColor);
   }
 
-  private buildFloorAndWalls(): void {
-    const floorGeo = new THREE.PlaneGeometry(ARENA_HALF_W * 2, ARENA_HALF_D * 2);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x263248,
-      roughness: 0.9,
-      metalness: 0.08,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
+  private buildSkyAndGround(): void {
+    const grassTex = createGrassTexture();
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(ARENA_HALF_W * 2, ARENA_HALF_D * 2),
+      new THREE.MeshLambertMaterial({ map: grassTex })
+    );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.group.add(floor);
 
-    const grid = new THREE.GridHelper(ARENA_HALF_W * 2, 28, 0x3b4d6b, 0x31405a);
-    grid.position.y = 0.015;
-    this.group.add(grid);
-
-    // Central drop zone ring
-    const ringGeo = new THREE.RingGeometry(3.2, 4.0, 32);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.025;
-    this.group.add(ring);
-
-    const innerDisk = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0x0ea5e9,
-        transparent: true,
-        opacity: 0.14,
-      })
-    );
-    innerDisk.rotation.x = -Math.PI / 2;
-    innerDisk.position.y = 0.02;
-    this.group.add(innerDisk);
-
-    // Arena perimeter walls
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x161f30, roughness: 0.8 });
-    const wallSpecs: Array<[number, number, number, number]> = [
-      [0, -ARENA_HALF_D - 0.6, ARENA_HALF_W * 2 + 2.4, 1.2],
-      [0, ARENA_HALF_D + 0.6, ARENA_HALF_W * 2 + 2.4, 1.2],
-      [-ARENA_HALF_W - 0.6, 0, 1.2, ARENA_HALF_D * 2],
-      [ARENA_HALF_W + 0.6, 0, 1.2, ARENA_HALF_D * 2],
+    // Outer rocky cliff border around park
+    const rockTex = createCliffRockTexture();
+    const wallMat = new THREE.MeshLambertMaterial({ map: rockTex });
+    const walls: Array<[number, number, number, number]> = [
+      [0, -ARENA_HALF_D - 1.0, ARENA_HALF_W * 2 + 4, 2.0],
+      [0, ARENA_HALF_D + 1.0, ARENA_HALF_W * 2 + 4, 2.0],
+      [-ARENA_HALF_W - 1.0, 0, 2.0, ARENA_HALF_D * 2],
+      [ARENA_HALF_W + 1.0, 0, 2.0, ARENA_HALF_D * 2],
     ];
-    for (const [x, z, w, d] of wallSpecs) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 2.2, d), wallMat);
-      wall.position.set(x, 1.1, z);
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      this.group.add(wall);
+    for (const [x, z, w, d] of walls) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 3.2, d), wallMat);
+      m.position.set(x, 1.6, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.group.add(m);
+    }
+
+    // Fluffy low-poly sky clouds
+    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const cloudCoords = [
+      [-18, 22, -16],
+      [14, 24, -15],
+      [0, 25, -20],
+      [-22, 21, 14],
+      [20, 23, 15],
+    ];
+    for (const [cx, cy, cz] of cloudCoords) {
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      const p1 = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 8), cloudMat);
+      const p2 = new THREE.Mesh(new THREE.SphereGeometry(1.7, 8, 8), cloudMat);
+      p2.position.set(1.8, -0.3, 0.2);
+      const p3 = new THREE.Mesh(new THREE.SphereGeometry(1.6, 8, 8), cloudMat);
+      p3.position.set(-1.7, -0.35, -0.2);
+      cg.add(p1, p2, p3);
+      this.group.add(cg);
     }
   }
 
-  private buildCoverObstacles(): void {
-    const coverLayout: Array<{ x: number; z: number; w: number; d: number; h: number }> = [
-      { x: -10, z: -7, w: 2.2, d: 3.4, h: 1.8 },
-      { x: -10, z: 7, w: 2.2, d: 3.4, h: 1.8 },
-      { x: 10, z: -7, w: 2.2, d: 3.4, h: 1.8 },
-      { x: 10, z: 7, w: 2.2, d: 3.4, h: 1.8 },
-      { x: 0, z: -10, w: 4.2, d: 1.8, h: 1.6 },
-      { x: 0, z: 10, w: 4.2, d: 1.8, h: 1.6 },
-      { x: -5.5, z: 0, w: 1.8, d: 3.2, h: 1.5 },
-      { x: 5.5, z: 0, w: 1.8, d: 3.2, h: 1.5 },
+  private buildRiverAndHills(): void {
+    const rockTex = createCliffRockTexture();
+    const grassTex = createGrassTexture().clone();
+    grassTex.needsUpdate = true;
+    grassTex.repeat.set(2, 2);
+
+    // Sparkling river across X = 0
+    const river = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.6, ARENA_HALF_D * 2),
+      new THREE.MeshBasicMaterial({ map: this.waterTex })
+    );
+    river.rotation.x = -Math.PI / 2;
+    river.position.set(0, 0.03, 0);
+    this.group.add(river);
+
+    // Stone bridges across river (z = -9 and z = +9)
+    for (const bz of [-9.5, 9.5]) {
+      this.addClimbableHill(0, bz, 5.2, 3.2, 0.35, 0x94a3b8, false);
+    }
+
+    // Central Battle Hill (Jump up onto step 0.9m -> plateau 1.75m!)
+    this.addClimbableHill(0, 0, 7.6, 7.6, 0.9, 0x8b7355, true);
+    this.addClimbableHill(0, 0, 5.2, 5.2, 1.75, 0x8b7355, true);
+
+    // 4 Side Tactical Hills (players can JUMP onto them for high ground!)
+    const hillSpecs: Array<[number, number, number, number, number]> = [
+      [-11.5, -8.5, 5.0, 4.4, 1.35],
+      [-11.5, 8.5, 5.0, 4.4, 1.35],
+      [11.5, -8.5, 5.0, 4.4, 1.35],
+      [11.5, 8.5, 5.0, 4.4, 1.35],
+      // Low stone cover walls near mid-river (jumpable!)
+      [-6.2, -2.5, 1.6, 3.0, 1.15],
+      [6.2, 2.5, 1.6, 3.0, 1.15],
+    ];
+    for (const [x, z, w, d, h] of hillSpecs) {
+      this.addClimbableHill(x, z, w, d, h, 0x8b7355, h >= 1.3, rockTex, grassTex);
+    }
+  }
+
+  private addClimbableHill(
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    colorHex: number,
+    grassTop: boolean,
+    rockTex?: THREE.CanvasTexture,
+    grassTex?: THREE.CanvasTexture
+  ): void {
+    const sideMat = rockTex
+      ? new THREE.MeshLambertMaterial({ map: rockTex })
+      : new THREE.MeshLambertMaterial({ color: colorHex });
+    const hill = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), sideMat);
+    hill.position.set(x, h / 2, z);
+    hill.castShadow = true;
+    hill.receiveShadow = true;
+    this.group.add(hill);
+
+    if (grassTop) {
+      const capMat = grassTex
+        ? new THREE.MeshLambertMaterial({ map: grassTex })
+        : new THREE.MeshLambertMaterial({ color: 0x30c844 });
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.14, d - 0.15), capMat);
+      cap.position.set(x, h + 0.04, z);
+      cap.receiveShadow = true;
+      this.group.add(cap);
+    }
+
+    this.platforms.push({
+      x,
+      z,
+      halfW: w / 2,
+      halfD: d / 2,
+      topY: h,
+      blocking: false,
+    });
+  }
+
+  private buildTrees(): void {
+    const treePositions: Array<[number, number]> = [
+      [-17, -13],
+      [-17, 13],
+      [17, -13],
+      [17, 13],
+      [-6.5, -14],
+      [6.5, -14],
+      [-6.5, 14],
+      [6.5, 14],
     ];
 
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55 });
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x854d0e });
+    const leafMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+    const leafHighlight = new THREE.MeshLambertMaterial({ color: 0x22c55e });
 
-    for (const c of coverLayout) {
-      const block = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), rockMat);
-      block.position.set(c.x, c.h / 2, c.z);
-      block.castShadow = true;
-      block.receiveShadow = true;
-      this.group.add(block);
+    for (const [tx, tz] of treePositions) {
+      const tg = new THREE.Group();
+      tg.position.set(tx, 0, tz);
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(c.w + 0.12, 0.2, c.d + 0.12), trimMat);
-      cap.position.set(c.x, c.h + 0.05, c.z);
-      cap.castShadow = true;
-      this.group.add(cap);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 1.6, 8), trunkMat);
+      trunk.position.y = 0.8;
+      trunk.castShadow = true;
+      tg.add(trunk);
 
-      this.obstacles.push({
-        x: c.x,
-        z: c.z,
-        halfW: c.w / 2,
-        halfD: c.d / 2,
-        height: c.h,
+      const crown1 = new THREE.Mesh(new THREE.SphereGeometry(1.45, 10, 8), leafMat);
+      crown1.position.y = 2.3;
+      crown1.castShadow = true;
+      tg.add(crown1);
+
+      const crown2 = new THREE.Mesh(new THREE.SphereGeometry(1.05, 10, 8), leafHighlight);
+      crown2.position.set(0.3, 3.05, 0.2);
+      crown2.castShadow = true;
+      tg.add(crown2);
+
+      this.group.add(tg);
+      this.trees.push({ position: new THREE.Vector3(tx, 0, tz), mesh: tg, shakeTimer: 0, cooldown: 0 });
+      this.platforms.push({
+        x: tx,
+        z: tz,
+        halfW: 0.55,
+        halfD: 0.55,
+        topY: 3.4,
+        blocking: true,
       });
     }
   }
 
-  private createBase(team: Team, xPos: number): BaseStructure {
-    const color = team === 'blue' ? 0x2563eb : 0xdc2626;
-    const accent = team === 'blue' ? 0x60a5fa : 0xf87171;
-    const dirToCenter = team === 'blue' ? 1 : -1;
+  public rebuildBases(playerColor: TeamPaletteId, enemyColor: TeamPaletteId): void {
+    if (this.bases) {
+      this.group.remove(this.bases.player.coreMesh, this.bases.player.padGroup);
+      this.group.remove(this.bases.enemy.coreMesh, this.bases.enemy.padGroup);
+      // Remove old base platforms (keep static hills/trees)
+      while (this.platforms.length > 18) {
+        this.platforms.pop();
+      }
+    }
+    this.bases = {
+      player: this.createBase('player', playerColor, -23.5),
+      enemy: this.createBase('enemy', enemyColor, 23.5),
+    };
+  }
 
-    // Base Core
-    const corePos = new THREE.Vector3(xPos, 0, -4.5);
+  private createBase(team: Team, paletteId: TeamPaletteId, xPos: number): BaseStructure {
+    const pal = TEAM_PALETTES[paletteId];
+    const dirToCenter = team === 'player' ? 1 : -1;
+
+    // Classic Armored Bunker Watchtower Base
+    const corePos = new THREE.Vector3(xPos, 0, -5.2);
     const coreMesh = new THREE.Group();
     coreMesh.position.copy(corePos);
 
-    const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.5, 2.8, 0.6, 8),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+    const bunker = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 2.3, 4.2),
+      new THREE.MeshLambertMaterial({ color: pal.primaryHex })
     );
-    plinth.position.y = 0.3;
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    coreMesh.add(plinth);
+    bunker.position.y = 1.15;
+    bunker.castShadow = true;
+    bunker.receiveShadow = true;
+    coreMesh.add(bunker);
 
-    const tower = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 2.8, 2.6),
-      new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.2 })
+    // Keyhole front emblem like classic PS1 base
+    const doorDisk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 0.75, 0.2, 14),
+      new THREE.MeshLambertMaterial({ color: 0xcbd5e1 })
     );
-    tower.position.y = 2.0;
-    tower.castShadow = true;
-    tower.receiveShadow = true;
-    coreMesh.add(tower);
+    doorDisk.rotation.z = Math.PI / 2;
+    doorDisk.position.set(dirToCenter * 2.12, 1.0, 0);
+    coreMesh.add(doorDisk);
 
-    const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.1, 0),
-      new THREE.MeshStandardMaterial({
-        color: accent,
-        emissive: color,
-        emissiveIntensity: 0.6,
-        roughness: 0.2,
-      })
+    const upperTower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.5, 2.6),
+      new THREE.MeshLambertMaterial({ color: pal.darkHex })
     );
-    crystal.position.y = 4.3;
-    crystal.castShadow = true;
-    coreMesh.add(crystal);
+    upperTower.position.y = 2.95;
+    upperTower.castShadow = true;
+    coreMesh.add(upperTower);
+
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 1.8, 6),
+      new THREE.MeshLambertMaterial({ color: 0xf8fafc })
+    );
+    pole.position.set(0, 4.4, 0);
+    coreMesh.add(pole);
+
+    const roofFlag = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 0.65, 0.08),
+      new THREE.MeshBasicMaterial({ color: pal.primaryHex })
+    );
+    roofFlag.position.set(0.55, 4.9, 0);
+    coreMesh.add(roofFlag);
 
     this.group.add(coreMesh);
-    this.obstacles.push({
+
+    // Climbable bunker lower roof (if player jumps from hill/crate)
+    this.platforms.push({
       x: corePos.x,
       z: corePos.z,
-      halfW: 1.9,
-      halfD: 1.9,
-      height: 3.5,
+      halfW: 2.15,
+      halfD: 2.15,
+      topY: 2.35,
+      blocking: false,
     });
 
-    // Attached 2x2x2 Stacking Pad
-    const padCenter = new THREE.Vector3(xPos + dirToCenter * 2.2, 0, 4.2);
+    // Classic Arrow-Bordered 2x2x2 Stacking Pad surrounded by green bushes
+    const padCenter = new THREE.Vector3(xPos + dirToCenter * 2.4, 0, 4.8);
     const padGroup = new THREE.Group();
     padGroup.position.copy(padCenter);
 
-    const padBase = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.2, 3.4),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 })
-    );
-    padBase.position.y = 0.1;
-    padBase.receiveShadow = true;
-    padGroup.add(padBase);
+    // Bush ring around pad
+    const bushMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+    for (let i = -2; i <= 2; i++) {
+      for (const side of [-2.15, 2.15]) {
+        const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.42, 7, 6), bushMat);
+        b1.position.set(i * 0.85, 0.25, side);
+        const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.42, 7, 6), bushMat);
+        b2.position.set(side, 0.25, i * 0.85);
+        padGroup.add(b1, b2);
+      }
+    }
 
-    const border = new THREE.Mesh(
-      new THREE.BoxGeometry(3.6, 0.12, 3.6),
-      new THREE.MeshStandardMaterial({
-        color: accent,
-        emissive: color,
-        emissiveIntensity: 0.35,
-      })
+    const padTex = createPadBorderTexture(pal.cssBg, false);
+    const padBorderMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 0.16, 3.8),
+      new THREE.MeshLambertMaterial({ map: padTex })
     );
-    border.position.y = 0.06;
-    padGroup.add(border);
+    padBorderMesh.position.y = 0.08;
+    padBorderMesh.receiveShadow = true;
+    padGroup.add(padBorderMesh);
 
     const slotOffsets: Array<[number, number]> = [
-      [-0.78, -0.78],
-      [0.78, -0.78],
-      [-0.78, 0.78],
-      [0.78, 0.78],
+      [-0.74, -0.74],
+      [0.74, -0.74],
+      [-0.74, 0.74],
+      [0.74, 0.74],
     ];
-    const padSlotCoords: THREE.Vector3[] = [];
     for (const [ox, oz] of slotOffsets) {
       const tile = new THREE.Mesh(
-        new THREE.BoxGeometry(1.32, 0.06, 1.32),
-        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 })
+        new THREE.BoxGeometry(1.28, 0.06, 1.28),
+        new THREE.MeshLambertMaterial({ color: pal.primaryHex })
       );
-      tile.position.set(ox, 0.22, oz);
+      tile.position.set(ox, 0.18, oz);
       padGroup.add(tile);
-      padSlotCoords.push(new THREE.Vector3(padCenter.x + ox, 0.25, padCenter.z + oz));
     }
+
+    // Wooden arrow signpost next to pad (like classic PS1 crate sign!)
+    const signPost = new THREE.Group();
+    signPost.position.set(-dirToCenter * 2.2, 0, -2.4);
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.1, 1.5, 6),
+      new THREE.MeshLambertMaterial({ color: 0x78350f })
+    );
+    post.position.y = 0.75;
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.65, 0.2),
+      new THREE.MeshLambertMaterial({ map: stdCrateTex })
+    );
+    signBoard.position.y = 1.45;
+    signPost.add(post, signBoard);
+    padGroup.add(signPost);
 
     this.group.add(padGroup);
 
     return {
       team,
+      paletteId,
       corePos,
       padCenter,
       hp: BASE_MAX_HP,
       maxHp: BASE_MAX_HP,
       coreMesh,
-      coreCrystal: crystal,
+      roofFlag,
       padGroup,
+      padBorderMesh,
       padSlots: [{ crates: [] }, { crates: [] }, { crates: [] }, { crates: [] }],
       padCrateMeshes: [],
-      padSlotCoords,
       destroyed: false,
     };
+  }
+
+  public updateVisuals(dt: number): void {
+    this.waterTex.offset.y = (this.waterTex.offset.y + dt * 0.35) % 1;
+    for (const t of this.trees) {
+      if (t.cooldown > 0) t.cooldown -= dt;
+      if (t.shakeTimer > 0) {
+        t.shakeTimer -= dt;
+        t.mesh.rotation.z = Math.sin(t.shakeTimer * 40) * 0.12;
+      } else {
+        t.mesh.rotation.z = 0;
+      }
+    }
   }
 
   public getTotalPadCrates(team: Team): number {
     return this.bases[team].padSlots.reduce((acc, s) => acc + s.crates.length, 0);
   }
 
-  public evaluatePadRecipe(team: Team): RecipeEvaluation {
+  /**
+   * Evaluates 2x2x2 Stacking Pad with ZERO invalid dead-ends:
+   * - 1 crate -> Rapid Blaster
+   * - 2 vertical ([2,0,0,0]) -> Spawn Buddy Unit (or Grenade Launcher if 4/4 full)
+   * - 2 or 3 flat -> Grenade Launcher
+   * - 4..7 crates -> Rocket Launcher (Bazooka)
+   * - 8 crates (full 2x2x2) -> Mini-Tank!
+   */
+  public evaluatePadRecipe(team: Team, currentTeamUnits = 2): RecipeEvaluation {
     const slots = this.bases[team].padSlots;
     const counts = slots.map((s) => s.crates.length);
     const total = counts.reduce((a, b) => a + b, 0);
     const isSuper = slots.some((s) => s.crates.includes('super'));
 
     if (total === 0) {
-      return { valid: false, label: 'Empty Pad', outcome: 'NONE', isSuper: false, crateCount: 0 };
+      return { valid: false, labelVi: 'Bệ trống (0/8)', outcome: 'NONE', isSuper: false, crateCount: 0 };
     }
     if (total === 1) {
       return {
         valid: true,
-        label: isSuper ? 'Super Blaster (1)' : 'Rapid Blaster (1)',
+        labelVi: isSuper ? 'Súng Tiểu Liên Siêu Cấp (1)' : 'Súng Tiểu Liên (1)',
         outcome: 'LIGHT_WEAPON',
         isSuper,
         crateCount: 1,
       };
     }
-    // 1x1x4 vertical column
-    if (total === 4 && counts.some((c) => c === 4)) {
+    if (total === 2 && counts.some((c) => c === 2)) {
+      if (currentTeamUnits < MAX_UNITS_PER_TEAM) {
+        return {
+          valid: true,
+          labelVi: isSuper ? 'Chiến Binh Siêu Cấp (2 dọc)' : 'Gọi Đồng Đội Mới (2 dọc)',
+          outcome: 'UNIT',
+          isSuper,
+          crateCount: 2,
+        };
+      }
       return {
         valid: true,
-        label: isSuper ? 'Super Trooper (1x1x4)' : 'Squadmate (1x1x4)',
-        outcome: 'UNIT',
+        labelVi: isSuper ? 'Súng Phóng Lựu Siêu Cấp' : 'Súng Phóng Lựu (Đội đã đủ 4/4)',
+        outcome: 'GRENADE',
         isSuper,
-        crateCount: 4,
+        crateCount: 2,
       };
     }
-    // 2x2x1 flat base
-    if (total === 4 && counts.every((c) => c === 1)) {
+    if (total <= 3) {
       return {
         valid: true,
-        label: isSuper ? 'Super Rocket (2x2x1)' : 'Rocket Launcher (2x2x1)',
+        labelVi: isSuper ? 'Súng Phóng Lựu Siêu Cấp' : `Súng Phóng Lựu (${total} thùng)`,
+        outcome: 'GRENADE',
+        isSuper,
+        crateCount: total,
+      };
+    }
+    if (total < 8) {
+      return {
+        valid: true,
+        labelVi: isSuper
+          ? `Tên Lửa Siêu Cấp (${total}/8)`
+          : `Súng Tên Lửa (${total}/8 - đủ 8 ra Xe Tăng)`,
         outcome: 'HEAVY_GUN',
         isSuper,
-        crateCount: 4,
-      };
-    }
-    // 2x2x2 full cube
-    if (total === 8 && counts.every((c) => c === 2)) {
-      return {
-        valid: true,
-        label: isSuper ? 'Super Mini-Tank (2x2x2)' : 'Mini-Tank (2x2x2)',
-        outcome: 'TANK',
-        isSuper,
-        crateCount: 8,
+        crateCount: total,
       };
     }
     return {
-      valid: false,
-      label: `Stacking (${total} crates)`,
-      outcome: 'NONE',
+      valid: true,
+      labelVi: isSuper ? 'SIÊU XE TĂNG (8/8)!' : 'XE TĂNG CHIẾN ĐẤU (8/8)!',
+      outcome: 'TANK',
       isSuper,
-      crateCount: total,
+      crateCount: 8,
     };
   }
 
-  public placeCrateOnPad(team: Team, kind: CrateKind, preferredRecipe: RecipeType): boolean {
+  public placeCrateOnPad(
+    team: Team,
+    kind: CrateKind,
+    preferredRecipe: RecipeType,
+    teamUnitCount: number
+  ): boolean {
     const base = this.bases[team];
     if (base.destroyed) return false;
     const slots = base.padSlots;
@@ -314,21 +494,15 @@ export class Arena {
     if (total >= 8) return false;
 
     let targetSlot = -1;
-    if (preferredRecipe === 'UNIT') {
-      // Stack vertically up to 4 on slot 0 (or whichever slot already has >1)
-      const col = counts.findIndex((c) => c > 0 && c < 4);
-      const chosen = col >= 0 ? col : 0;
-      if (slots[chosen].crates.length < 4 && total < 4) {
-        targetSlot = chosen;
-      } else {
-        targetSlot = counts.findIndex((c) => c < 2);
-      }
-    } else if (preferredRecipe === 'HEAVY_GUN') {
-      // Prefer flat 2x2x1 first
-      const flat = counts.findIndex((c) => c === 0);
-      targetSlot = flat >= 0 ? flat : counts.findIndex((c) => c < 2);
+    if (preferredRecipe === 'UNIT' && teamUnitCount < MAX_UNITS_PER_TEAM && total < 2) {
+      // Stack 2 vertically in whichever slot already has 1, or slot 0
+      const existing = counts.findIndex((c) => c === 1);
+      targetSlot = existing >= 0 ? existing : 0;
+    } else if (preferredRecipe === 'HEAVY_GUN' && total < 4) {
+      const empty = counts.findIndex((c) => c === 0);
+      targetSlot = empty >= 0 ? empty : counts.findIndex((c) => c < 2);
     } else {
-      // TANK: fill lowest height slot first up to height 2
+      // Fill lowest slot up to height 2 (never exceeds 2 -> guarantees clean 2x2x2!)
       let minH = 99;
       for (let i = 0; i < 4; i++) {
         if (counts[i] < 2 && counts[i] < minH) {
@@ -338,7 +512,7 @@ export class Arena {
       }
     }
 
-    if (targetSlot < 0) return false;
+    if (targetSlot < 0 || slots[targetSlot].crates.length >= 2) return false;
     slots[targetSlot].crates.push(kind);
     this.rebuildPadVisuals(team);
     return true;
@@ -360,93 +534,99 @@ export class Arena {
     base.padCrateMeshes = [];
 
     const slotOffsets: Array<[number, number]> = [
-      [-0.78, -0.78],
-      [0.78, -0.78],
-      [-0.78, 0.78],
-      [0.78, 0.78],
+      [-0.74, -0.74],
+      [0.74, -0.74],
+      [-0.74, 0.74],
+      [0.74, 0.74],
     ];
 
+    let total = 0;
     base.padSlots.forEach((slot, sIdx) => {
       const [ox, oz] = slotOffsets[sIdx];
       slot.crates.forEach((kind, level) => {
-        const mesh = createCrateVisual(kind, 1.05);
-        mesh.position.set(ox, 0.25 + 0.525 + level * 1.06, oz);
+        total++;
+        const mesh = createCrateVisual(kind, 1.12);
+        mesh.position.set(ox, 0.18 + 0.56 + level * 1.13, oz);
         base.padGroup.add(mesh);
         base.padCrateMeshes.push(mesh);
       });
     });
+
+    // Turn pad golden yellow when 8/8 Tank stack is ready, just like classic PS1!
+    const pal = TEAM_PALETTES[base.paletteId];
+    const mat = base.padBorderMesh.material as THREE.MeshLambertMaterial;
+    mat.map = createPadBorderTexture(pal.cssBg, total === 8);
+    mat.needsUpdate = true;
   }
 
-  public clampAndResolveCollisions(pos: THREE.Vector3, radius: number): void {
+  public isInRiver(x: number, z: number, y: number): boolean {
+    if (y > 0.25) return false;
+    if (Math.abs(x) > 1.75) return false;
+    // Bridges at z = -9.5 and +9.5
+    if (Math.abs(z + 9.5) < 1.7 || Math.abs(z - 9.5) < 1.7) return false;
+    return true;
+  }
+
+  /**
+   * 3D vertical collision & support height:
+   * - If unit is high enough (`currentY >= plat.topY - 0.48`), unit stands ON TOP of the hill/platform!
+   * - Otherwise, horizontal penetration is pushed out until unit jumps high enough!
+   */
+  public resolveMovementAndSupport(pos: THREE.Vector3, radius: number, currentY: number): number {
     pos.x = THREE.MathUtils.clamp(pos.x, -ARENA_HALF_W + radius, ARENA_HALF_W - radius);
     pos.z = THREE.MathUtils.clamp(pos.z, -ARENA_HALF_D + radius, ARENA_HALF_D - radius);
 
-    for (const obs of this.obstacles) {
-      const minX = obs.x - obs.halfW - radius;
-      const maxX = obs.x + obs.halfW + radius;
-      const minZ = obs.z - obs.halfD - radius;
-      const maxZ = obs.z + obs.halfD + radius;
+    let supportY = 0;
+
+    for (const plat of this.platforms) {
+      const minX = plat.x - plat.halfW - radius;
+      const maxX = plat.x + plat.halfW + radius;
+      const minZ = plat.z - plat.halfD - radius;
+      const maxZ = plat.z + plat.halfD + radius;
 
       if (pos.x > minX && pos.x < maxX && pos.z > minZ && pos.z < maxZ) {
-        const dxLeft = Math.abs(pos.x - minX);
-        const dxRight = Math.abs(maxX - pos.x);
-        const dzTop = Math.abs(pos.z - minZ);
-        const dzBottom = Math.abs(maxZ - pos.z);
-        const minPen = Math.min(dxLeft, dxRight, dzTop, dzBottom);
-        if (minPen === dxLeft) pos.x = minX;
-        else if (minPen === dxRight) pos.x = maxX;
-        else if (minPen === dzTop) pos.z = minZ;
-        else pos.z = maxZ;
+        if (!plat.blocking && currentY >= plat.topY - 0.48) {
+          supportY = Math.max(supportY, plat.topY);
+        } else {
+          const dxLeft = Math.abs(pos.x - minX);
+          const dxRight = Math.abs(maxX - pos.x);
+          const dzTop = Math.abs(pos.z - minZ);
+          const dzBottom = Math.abs(maxZ - pos.z);
+          const minPen = Math.min(dxLeft, dxRight, dzTop, dzBottom);
+          if (minPen === dxLeft) pos.x = minX;
+          else if (minPen === dxRight) pos.x = maxX;
+          else if (minPen === dzTop) pos.z = minZ;
+          else pos.z = maxZ;
+        }
       }
     }
+
+    return supportY;
   }
 
-  public reset(): void {
-    (['blue', 'red'] as Team[]).forEach((team) => {
-      const b = this.bases[team];
-      b.hp = b.maxHp;
-      b.destroyed = false;
-      b.coreCrystal.visible = true;
-      b.coreMesh.scale.set(1, 1, 1);
-      this.clearPad(team);
-    });
+  public reset(playerColor: TeamPaletteId, enemyColor: TeamPaletteId): void {
+    this.rebuildBases(playerColor, enemyColor);
   }
 }
 
 export function createCrateVisual(kind: CrateKind, size = 1.15): THREE.Group {
   const group = new THREE.Group();
-  const baseColor = kind === 'super' ? 0x2563eb : 0xc27d38;
-  const trimColor = kind === 'super' ? 0x93c5fd : 0x78451a;
-
   const box = new THREE.Mesh(
     new THREE.BoxGeometry(size, size, size),
-    new THREE.MeshStandardMaterial({
-      color: baseColor,
-      emissive: kind === 'super' ? 0x1d4ed8 : 0x000000,
-      emissiveIntensity: kind === 'super' ? 0.35 : 0,
-      roughness: 0.6,
+    new THREE.MeshLambertMaterial({
+      map: kind === 'super' ? superCrateTex : stdCrateTex,
     })
   );
   box.castShadow = true;
   box.receiveShadow = true;
   group.add(box);
 
-  const band1 = new THREE.Mesh(
-    new THREE.BoxGeometry(size * 1.04, size * 0.16, size * 1.04),
-    new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.5 })
-  );
-  group.add(band1);
-
   if (kind === 'super') {
     const star = new THREE.Mesh(
-      new THREE.OctahedronGeometry(size * 0.24, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xfacc15,
-        emissiveIntensity: 0.7,
-      })
+      new THREE.OctahedronGeometry(size * 0.22, 0),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
     );
-    star.position.y = size * 0.56;
+    star.position.y = size * 0.62;
     group.add(star);
   }
   return group;
