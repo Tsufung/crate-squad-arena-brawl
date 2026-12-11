@@ -1,5 +1,6 @@
 import { GameEngine } from '../game/GameEngine';
-import { HudSnapshot } from '../game/types';
+import { ARENA_HALF_W, HudSnapshot, PLAYER_VISION_RADIUS } from '../game/types';
+import { showCrateRewardedAd } from '../sdk/AdService';
 
 export class HUD {
   private container: HTMLElement;
@@ -15,10 +16,14 @@ export class HUD {
   private orderBtn!: HTMLButtonElement;
   private recipeBtn!: HTMLButtonElement;
   private fpsEl!: HTMLElement;
+  private coinEl!: HTMLElement;
+  private terrainTagEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private padBadgeEl!: HTMLElement;
   private ammoTextEl!: HTMLElement;
   private hpTextEl!: HTMLElement;
+  private shieldTextEl!: HTMLElement;
+  private starTextEl!: HTMLElement;
 
   private actionBtn!: HTMLButtonElement;
   private smashBtn!: HTMLButtonElement;
@@ -29,6 +34,11 @@ export class HUD {
   private modalEl!: HTMLElement;
   private modalTitleEl!: HTMLElement;
   private modalSubEl!: HTMLElement;
+  private adSupplyBtn!: HTMLButtonElement;
+  private modalAdBtn!: HTMLButtonElement;
+  private supplyCooldownUntil = 0;
+  private matchAdClaimed = false;
+  private lastResultState: HudSnapshot['matchResult'] = 'PLAYING';
 
   private joyZone!: HTMLElement;
   private joyBase!: HTMLElement;
@@ -60,7 +70,6 @@ export class HUD {
   }
 
   private getSafeAnchor(): { x: number; y: number } {
-    // Firmly anchored inside bottom-left safe area — NEVER below screen edge!
     return {
       x: 96,
       y: Math.max(120, window.innerHeight - 96),
@@ -77,9 +86,9 @@ export class HUD {
 
   private renderDOM(): void {
     this.container.innerHTML = `
-      <!-- Top-left: Classic Radar + Base HP -->
+      <!-- Top-left: Fog-of-War Radar + Base HP -->
       <div class="hud-top-left">
-        <canvas id="radar-canvas" class="radar-canvas" width="88" height="88"></canvas>
+        <canvas id="radar-canvas" class="radar-canvas" width="92" height="92"></canvas>
         <div class="bases-mini-col">
           <div class="mini-base-bar">
             <span id="p-team-lbl">ĐỘI XANH</span>
@@ -93,42 +102,52 @@ export class HUD {
         </div>
       </div>
 
-      <!-- Top-center: Classic Arcade Timer + Quick Orders -->
+      <!-- Top-center: Arcade Timer + Objective + Quick Orders -->
       <div class="hud-top-center">
-        <div id="match-timer" class="arcade-timer">10:00</div>
-        <div id="mission-obj" class="mission-pill">Phá nhà địch</div>
+        <div id="match-timer" class="arcade-timer">08:00</div>
+        <div id="mission-obj" class="mission-pill">Đấu Sinh Tử</div>
         <div class="quick-cmd-row">
           <button id="btn-order" class="hud-pill-btn">Lệnh: Gom Thùng</button>
           <button id="btn-recipe" class="hud-pill-btn">Xây: Đồng Đội</button>
-          <button id="btn-pause" class="hud-pill-btn">⏸ Menu</button>
+          <button id="btn-ad-supply" class="hud-pill-btn" style="background:linear-gradient(135deg,#f59e0b,#d97706);color:#111827;font-weight:800">📺 Tiếp Tế (AD)</button>
+          <button id="btn-pause" class="hud-pill-btn">⏸ Menu / Shop</button>
         </div>
       </div>
 
-      <!-- Top-right: Classic 4 Buddy Pills + FPS -->
+      <!-- Top-right: Coins + Stars + Terrain Status + 4 Squad Pills -->
       <div class="hud-top-right">
-        <div id="fps-el" class="fps-badge">60 FPS</div>
+        <div class="status-badges-col">
+          <div id="coin-el" class="coin-hud-pill">🪙 300</div>
+          <div id="terrain-tag" class="terrain-pill" style="display:none"></div>
+          <div id="fps-el" class="fps-badge">60 FPS</div>
+        </div>
         <div id="squad-slots" class="squad-pills-row"></div>
       </div>
 
       <div id="hud-banner" class="hud-banner" style="display:none"></div>
 
-      <!-- Safe Left Touch Zone + Always-Visible Clamped Joystick -->
+      <!-- Safe Left Touch Zone + Clamped Joystick -->
       <div id="joystick-zone" class="joystick-zone">
         <div id="joystick-base" class="joystick-base">
           <div id="joystick-knob" class="joystick-knob"></div>
         </div>
       </div>
 
-      <!-- Classic Bottom-Left Bullet Counter (right beside joystick, never under it) -->
+      <!-- Weapon + Ammo & Power Stars -->
       <div class="classic-ammo-badge">
         <span class="ammo-icon">🔫</span>
         <span id="ammo-text">∞</span>
+        <span id="star-text" class="star-mini">⭐0</span>
       </div>
 
-      <!-- Classic Bottom-Right Heart HP + 4 Clear Action Buttons -->
+      <!-- Heart HP + Shield -->
       <div class="classic-hp-badge">
-        <span class="heart-icon">❤️</span>
-        <span id="hp-text">110</span>
+        <span>❤️ <b id="hp-text">110</b></span>
+        <span style="color:#38bdf8">🛡️ <b id="shield-text">30</b></span>
+      </div>
+
+      <div class="pc-controls-hint">
+        <b>PC:</b> WASD Di chuyển • <b>Chuột Trái</b> Bắn/Nhặt/Đặt • <b>Chuột Phải</b> Mở Bệ/Đập Hộp • <b>Space</b> Nhảy • <b>E/Shift</b> Skill • <b>1-4/Q</b> Đổi quân
       </div>
 
       <div id="right-cluster" class="right-controls">
@@ -142,9 +161,10 @@ export class HUD {
         <div class="overlay-card">
           <h2 id="modal-title" class="overlay-title">CHIẾN THẮNG!</h2>
           <p id="modal-sub" class="overlay-sub"></p>
-          <div style="display:flex;gap:10px;justify-content:center">
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+            <button id="btn-modal-ad" class="play-again-btn" style="background:linear-gradient(135deg,#f59e0b,#ea580c);color:#111827;font-weight:900">📺 x2 Xu (AD)</button>
             <button id="btn-play-again" class="play-again-btn">🔄 Chơi Lại</button>
-            <button id="btn-to-menu" class="play-again-btn secondary">🏠 Menu Chính</button>
+            <button id="btn-to-menu" class="play-again-btn secondary">🛒 Về Sảnh / Mua Skin & Giáp</button>
           </div>
         </div>
       </div>
@@ -160,10 +180,14 @@ export class HUD {
     this.orderBtn = this.container.querySelector('#btn-order')!;
     this.recipeBtn = this.container.querySelector('#btn-recipe')!;
     this.fpsEl = this.container.querySelector('#fps-el')!;
+    this.coinEl = this.container.querySelector('#coin-el')!;
+    this.terrainTagEl = this.container.querySelector('#terrain-tag')!;
     this.bannerEl = this.container.querySelector('#hud-banner')!;
     this.padBadgeEl = this.container.querySelector('#pad-badge')!;
     this.ammoTextEl = this.container.querySelector('#ammo-text')!;
     this.hpTextEl = this.container.querySelector('#hp-text')!;
+    this.shieldTextEl = this.container.querySelector('#shield-text')!;
+    this.starTextEl = this.container.querySelector('#star-text')!;
 
     this.actionBtn = this.container.querySelector('#btn-action')!;
     this.smashBtn = this.container.querySelector('#btn-smash')!;
@@ -174,6 +198,8 @@ export class HUD {
     this.modalEl = this.container.querySelector('#result-modal')!;
     this.modalTitleEl = this.container.querySelector('#modal-title')!;
     this.modalSubEl = this.container.querySelector('#modal-sub')!;
+    this.adSupplyBtn = this.container.querySelector('#btn-ad-supply')!;
+    this.modalAdBtn = this.container.querySelector('#btn-modal-ad')!;
     this.joyZone = this.container.querySelector('#joystick-zone')!;
     this.joyBase = this.container.querySelector('#joystick-base')!;
     this.joyKnob = this.container.querySelector('#joystick-knob')!;
@@ -190,6 +216,41 @@ export class HUD {
       this.onOpenPause();
     });
 
+    this.adSupplyBtn.addEventListener('click', async () => {
+      const now = Date.now();
+      if (now < this.supplyCooldownUntil) return;
+      this.engine.paused = true;
+      const ok = await showCrateRewardedAd(
+        'supply_super_crates',
+        '🎁 +2 Thùng Xanh Siêu Cấp & Hồi 100% Máu + Giáp!'
+      );
+      this.engine.paused = false;
+      if (ok) {
+        this.supplyCooldownUntil = Date.now() + 30_000;
+        this.engine.grantAdSupplyDrop();
+      }
+    });
+
+    this.modalAdBtn.addEventListener('click', async () => {
+      if (this.matchAdClaimed) return;
+      if (this.lastResultState === 'VICTORY') {
+        const ok = await showCrateRewardedAd('double_match_coins', '🪙 Nhân Đôi (x2) Xu Thưởng Trận Này!');
+        if (ok) {
+          this.matchAdClaimed = true;
+          const bonus = this.engine.grantAdDoubleMatchCoins();
+          this.modalAdBtn.textContent = `✅ Đã Nhận +${bonus} Xu!`;
+          this.modalAdBtn.disabled = true;
+        }
+      } else if (this.lastResultState === 'DEFEAT') {
+        const ok = await showCrateRewardedAd('second_wind_revive', '🛡️ Hồi Sinh & Khôi Phục 60% Căn Cứ!');
+        if (ok) {
+          this.matchAdClaimed = true;
+          this.modalEl.classList.remove('visible');
+          this.engine.grantAdSecondWind();
+        }
+      }
+    });
+
     this.container.querySelector('#btn-play-again')!.addEventListener('click', () => {
       this.engine.sfx.playClick();
       this.engine.startMatch();
@@ -201,11 +262,11 @@ export class HUD {
       this.onOpenPause();
     });
 
-    // Safe Fixed / Clamped Joystick — NEVER slips below screen!
     const maxRadius = 40;
     const margin = 74;
 
     this.joyZone.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return;
       if (this.joyPointerId !== null) return;
       this.joyPointerId = e.pointerId;
       this.joyZone.setPointerCapture(e.pointerId);
@@ -214,7 +275,6 @@ export class HUD {
         const anchor = this.getSafeAnchor();
         this.joyOrigin = { ...anchor };
       } else {
-        // Clamped strictly within safe screen margins so circle + knob are 100% visible!
         const cx = Math.max(margin, Math.min(window.innerWidth * 0.38, e.clientX));
         const cy = Math.max(110, Math.min(window.innerHeight - margin, e.clientY));
         this.joyOrigin = { x: cx, y: cy };
@@ -239,7 +299,6 @@ export class HUD {
     this.joyZone.addEventListener('pointerup', releaseJoy);
     this.joyZone.addEventListener('pointercancel', releaseJoy);
 
-    // 4 Action Buttons
     this.actionBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.engine.setActionHold(true);
@@ -252,12 +311,10 @@ export class HUD {
       e.preventDefault();
       this.engine.triggerSmashOrOpen();
     });
-
     this.jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.engine.triggerJump();
     });
-
     this.skillBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.engine.triggerSkill();
@@ -276,13 +333,11 @@ export class HUD {
   }
 
   public update(s: HudSnapshot): void {
-    // Timer
     const mins = Math.floor(s.timeRemainingSec / 60);
     const secs = s.timeRemainingSec % 60;
     this.timerEl.textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
     this.missionEl.textContent = s.missionObjectiveText;
 
-    // Base bars
     (this.container.querySelector('#p-team-lbl') as HTMLElement).textContent = `${s.playerTeamName} (${s.playerBaseHp})`;
     (this.container.querySelector('#e-team-lbl') as HTMLElement).textContent = `${s.enemyTeamName} (${s.enemyBaseHp})`;
     this.playerBaseFill.style.width = `${(s.playerBaseHp / s.playerBaseMaxHp) * 100}%`;
@@ -292,7 +347,6 @@ export class HUD {
 
     this.padBadgeEl.textContent = `Bệ: ${s.padStatusText}`;
 
-    // Orders & Recipes
     this.orderBtn.textContent = s.squadOrder === 'GATHER' ? 'Lệnh: Gom Thùng' : 'Lệnh: Tấn Công!';
     this.orderBtn.classList.toggle('attack', s.squadOrder === 'ATTACK');
 
@@ -303,10 +357,22 @@ export class HUD {
           ? 'Xây: Tên Lửa (4)'
           : 'Xây: Xe Tăng (8)';
 
+    this.coinEl.textContent = `🪙 ${s.coinsTotal}`;
+    if (s.inRiver) {
+      this.terrainTagEl.style.display = 'block';
+      this.terrainTagEl.textContent = '🌊 Lội sông: Chậm';
+      this.terrainTagEl.style.color = '#7dd3fc';
+    } else if (s.inBush) {
+      this.terrainTagEl.style.display = 'block';
+      this.terrainTagEl.textContent = '🌿 Bụi cỏ: Ẩn thân';
+      this.terrainTagEl.style.color = '#86efac';
+    } else {
+      this.terrainTagEl.style.display = 'none';
+    }
+
     this.fpsEl.style.display = s.showFps ? 'block' : 'none';
     this.fpsEl.textContent = `${s.fps} FPS`;
 
-    // Classic Top-Right Buddy Pills (tap to switch!)
     const pillsHtml = s.squadSlots
       .map(
         (sl, idx) => `
@@ -329,11 +395,11 @@ export class HUD {
       });
     }
 
-    // Ammo & Heart HP
     this.ammoTextEl.textContent = s.activeUnitAmmo >= 900 ? '∞' : `${s.activeUnitAmmo}`;
+    this.starTextEl.textContent = `⭐${s.powerStars}`;
     this.hpTextEl.textContent = `${Math.ceil(s.activeUnitHp)}`;
+    this.shieldTextEl.textContent = `${Math.ceil(s.activeUnitShield)}`;
 
-    // Dynamic clear Vietnamese Button Labels
     this.actionBtn.textContent = s.actionBtnLabel;
     this.smashBtn.textContent = s.smashBtnLabel;
     this.jumpBtn.textContent = s.jumpBtnLabel;
@@ -346,7 +412,6 @@ export class HUD {
       this.skillBtn.classList.remove('cooling');
     }
 
-    // Banner
     if (s.bannerText) {
       this.bannerEl.style.display = 'block';
       this.bannerEl.textContent = s.bannerText;
@@ -354,48 +419,78 @@ export class HUD {
       this.bannerEl.style.display = 'none';
     }
 
-    // Draw circular radar minimap
     this.drawRadar(s);
 
-    // Victory / Defeat modal
     if (s.matchResult !== 'PLAYING') {
       this.modalEl.classList.add('visible');
+      if (this.lastResultState === 'PLAYING') {
+        this.matchAdClaimed = false;
+        this.modalAdBtn.disabled = false;
+      }
+      this.lastResultState = s.matchResult;
       if (s.matchResult === 'VICTORY') {
         this.modalTitleEl.textContent = '🏆 CHIẾN THẮNG!';
         this.modalTitleEl.style.color = '#4ade80';
+        if (!this.matchAdClaimed) this.modalAdBtn.textContent = '📺 x2 Xu Thưởng (AD)';
       } else {
         this.modalTitleEl.textContent = '💥 THẤT BẠI!';
         this.modalTitleEl.style.color = '#fb7185';
+        if (!this.matchAdClaimed) this.modalAdBtn.textContent = '📺 Hồi Sinh Cứu Trận (AD)';
       }
       this.modalSubEl.textContent = s.resultReason;
     } else {
+      this.lastResultState = 'PLAYING';
       this.modalEl.classList.remove('visible');
+      const remSec = Math.ceil((this.supplyCooldownUntil - Date.now()) / 1000);
+      if (remSec > 0) {
+        this.adSupplyBtn.textContent = `📺 Tiếp Tế (${remSec}s)`;
+        this.adSupplyBtn.disabled = true;
+      } else {
+        this.adSupplyBtn.textContent = '📺 Tiếp Tế (AD)';
+        this.adSupplyBtn.disabled = false;
+      }
     }
   }
 
   private drawRadar(s: HudSnapshot): void {
     const ctx = this.radarCtx;
-    const w = 88;
-    const h = 88;
+    const w = 92;
+    const h = 92;
     const cx = w / 2;
     const cy = h / 2;
     ctx.clearRect(0, 0, w, h);
 
-    ctx.fillStyle = 'rgba(6, 46, 18, 0.72)';
+    // Dark fog background inside radar
+    ctx.fillStyle = 'rgba(10, 22, 36, 0.85)';
     ctx.beginPath();
-    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 44, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
 
-    // River line
+    // River lines on radar
     ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
     ctx.fillRect(cx - 2, 4, 4, h - 8);
 
+    // Highlight player's vision circle on radar!
+    const playerDot = s.radarDots.find((d) => d.kind === 'player');
+    if (playerDot) {
+      const px = cx + playerDot.x * 38;
+      const py = cy + playerDot.z * 34;
+      const visR = (PLAYER_VISION_RADIUS / ARENA_HALF_W) * 38;
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
+      ctx.beginPath();
+      ctx.arc(px, py, visR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+    ctx.stroke();
+
     for (const d of s.radarDots) {
-      const px = cx + d.x * 36;
-      const py = cy + d.z * 32;
+      const px = cx + d.x * 38;
+      const py = cy + d.z * 34;
       if (d.kind === 'player') {
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(px - 3, py - 3, 6, 6);

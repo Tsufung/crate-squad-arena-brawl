@@ -24,6 +24,13 @@ hud = new HUD(hudRoot, engine, () => {
   }
 });
 
+engine.onRequestPause = () => {
+  menus?.showPauseMenu(() => {
+    hud?.applySettingsLayout();
+    hud?.setVisible(true);
+  });
+};
+
 menus = new MenuSystem(hudRoot, engine, () => {
   hud?.setVisible(true);
 });

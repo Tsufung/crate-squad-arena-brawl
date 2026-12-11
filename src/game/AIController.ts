@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { Arena } from './Arena';
-import { CrateEntity, TankEntity, UnitEntity } from './Entities';
-import { MAX_UNITS_PER_TEAM, RecipeType, SquadOrder, Team } from './types';
+import { CrateEntity, GiftBoxEntity, TankEntity, UnitEntity } from './Entities';
+import { MAX_UNITS_PER_TEAM, PLAYER_VISION_RADIUS, RecipeType, SquadOrder, Team } from './types';
 
 export interface AIWorldView {
   arena: Arena;
   units: UnitEntity[];
   crates: CrateEntity[];
+  giftBoxes: GiftBoxEntity[];
   tanks: TankEntity[];
   activePlayerUnit: UnitEntity | null;
   playerOrder: SquadOrder;
@@ -29,34 +30,28 @@ export class AIController {
     const enemyBase = world.arena.bases[enemyTeam];
     const teamCount = world.units.filter((u) => u.alive && u.team === unit.team).length;
 
-    // If driving a tank -> advance and fire cannon at enemies/base!
     if (unit.ridingTank) {
       const tank = unit.ridingTank;
-      const target = this.findNearestEnemyOrBase(unit.position, enemyTeam, world);
+      const target = this.findVisibleEnemyOrBase(unit.position, enemyTeam, world);
       if (target) {
         const d = tank.position.distanceTo(target);
-        if (d > 11) {
-          const dir = target.clone().sub(tank.position);
-          dir.y = 0;
-          dir.normalize();
-          tank.position.x += dir.x * tank.speed * dt;
-          tank.position.z += dir.z * tank.speed * dt;
+        if (d > 12) {
+          const dir = target.clone().sub(tank.position).setY(0).normalize();
+          const riverMul = world.arena.isInRiver(tank.position.x, tank.position.z, tank.position.y) ? 0.6 : 1.0;
+          tank.position.x += dir.x * tank.speed * riverMul * dt;
+          tank.position.z += dir.z * tank.speed * riverMul * dt;
           tank.yaw = Math.atan2(dir.x, dir.z);
           world.arena.resolveMovementAndSupport(tank.position, 1.3, tank.position.y);
-          tank.mesh.position.copy(tank.position);
-          tank.mesh.rotation.y = tank.yaw;
           unit.position.copy(tank.position);
         } else {
           const dir = target.clone().sub(tank.position);
           tank.yaw = Math.atan2(dir.x, dir.z);
-          tank.mesh.rotation.y = tank.yaw;
           world.fireUnit(unit, target);
         }
       }
       return;
     }
 
-    // Choose desired recipe
     let desiredRecipe: RecipeType;
     if (unit.team === 'player') {
       desiredRecipe = world.playerRecipe;
@@ -68,12 +63,15 @@ export class AIController {
       else desiredRecipe = unit.id % 2 === 0 ? 'TANK' : 'HEAVY_GUN';
     }
 
-    const enemyUnits = world.units.filter((u) => u.alive && u.team === enemyTeam);
+    // Bots also respect Vision Radius + Bush Stealth!
     let nearestEnemy: UnitEntity | null = null;
     let nearestEnemyDist = Infinity;
-    for (const e of enemyUnits) {
+    for (const e of world.units) {
+      if (!e.alive || e.team !== enemyTeam) continue;
       const d = unit.position.distanceTo(e.position);
-      if (d < nearestEnemyDist) {
+      const inBush = world.arena.isInsideStealthBush(e.position.x, e.position.z);
+      const sightRange = inBush ? 6.2 : PLAYER_VISION_RADIUS;
+      if (d <= sightRange && d < nearestEnemyDist) {
         nearestEnemyDist = d;
         nearestEnemy = e;
       }
@@ -81,11 +79,10 @@ export class AIController {
 
     const isAttackOrder =
       (unit.team === 'player' && world.playerOrder === 'ATTACK') ||
-      (unit.team === 'enemy' && teamCount >= 3 && unit.id % 2 === 1);
+      (unit.team === 'enemy' && (teamCount >= 3 || unit.id % 2 === 1));
 
-    // Hop into an empty friendly tank nearby
     const emptyTank = world.tanks.find((t) => t.alive && t.team === unit.team && !t.driver);
-    if (emptyTank && !unit.carryingCrate && unit.position.distanceTo(emptyTank.position) < 10) {
+    if (emptyTank && !unit.carryingCrate && unit.position.distanceTo(emptyTank.position) < 12) {
       unit.aiState = 'ATTACK_ENEMY';
       world.moveUnitToward(unit, emptyTank.position, dt);
       if (unit.position.distanceTo(emptyTank.position) < 2.3) {
@@ -94,11 +91,10 @@ export class AIController {
       return;
     }
 
-    // Deliver carried crate to pad
     if (unit.carryingCrate && !ownBase.destroyed) {
       unit.aiState = 'STACK_PAD';
       world.moveUnitToward(unit, ownBase.padCenter, dt);
-      if (unit.position.distanceTo(ownBase.padCenter) < 2.7) {
+      if (unit.position.distanceTo(ownBase.padCenter) < 2.8) {
         world.placeCarriedCrateOnPad(unit, desiredRecipe);
         const evalRes = world.arena.evaluatePadRecipe(unit.team, teamCount);
         const readyToOpen =
@@ -112,33 +108,46 @@ export class AIController {
       return;
     }
 
-    if (isAttackOrder) {
+    // Shoot visible enemy in combat range
+    if (nearestEnemy && nearestEnemyDist < 12.0) {
       unit.aiState = 'ATTACK_ENEMY';
-      const target = nearestEnemy ? nearestEnemy.position : !enemyBase.destroyed ? enemyBase.corePos : null;
-      if (target) {
-        const d = unit.position.distanceTo(target);
-        if (d > 10.5) {
-          world.moveUnitToward(unit, target, dt);
-          if (Math.random() < 0.015) world.jumpUnit(unit);
-        } else {
-          const toTarget = target.clone().sub(unit.position);
-          unit.yaw = Math.atan2(toTarget.x, toTarget.z);
-          world.fireUnit(unit, target);
-        }
+      if (nearestEnemyDist > 9.5) {
+        world.moveUnitToward(unit, nearestEnemy.position, dt);
       }
-      return;
-    }
-
-    // Shoot close enemies
-    if (nearestEnemy && nearestEnemyDist < 9.5) {
-      unit.aiState = 'ATTACK_ENEMY';
       const toEnemy = nearestEnemy.position.clone().sub(unit.position);
       unit.yaw = Math.atan2(toEnemy.x, toEnemy.z);
       world.fireUnit(unit, nearestEnemy.position);
       return;
     }
 
-    // Gather crates (can jump onto hills to grab Super Crates!)
+    if (isAttackOrder) {
+      unit.aiState = 'ATTACK_ENEMY';
+      const target = nearestEnemy
+        ? nearestEnemy.position
+        : !enemyBase.destroyed
+          ? enemyBase.corePos
+          : new THREE.Vector3(0, 0, 0);
+      const d = unit.position.distanceTo(target);
+      if (d > 11.5) {
+        world.moveUnitToward(unit, target, dt);
+        if (Math.random() < 0.015) world.jumpUnit(unit);
+      } else {
+        const toTarget = target.clone().sub(unit.position);
+        unit.yaw = Math.atan2(toTarget.x, toTarget.z);
+        world.fireUnit(unit, target);
+      }
+      return;
+    }
+
+    // Shoot nearby Thetan Gift Box if close!
+    const nearBox = world.giftBoxes.find((gb) => unit.position.distanceTo(gb.position) < 8.5);
+    if (nearBox) {
+      const toBox = nearBox.position.clone().sub(unit.position);
+      unit.yaw = Math.atan2(toBox.x, toBox.z);
+      world.fireUnit(unit, nearBox.position);
+      return;
+    }
+
     if (!ownBase.destroyed) {
       const freeCrates = world.crates.filter((c) => c.landed && !c.carriedBy);
       if (freeCrates.length > 0) {
@@ -146,7 +155,7 @@ export class AIController {
         let bestCrate = freeCrates[0];
         let bestScore = Infinity;
         for (const c of freeCrates) {
-          const d = unit.position.distanceTo(c.position) - (c.kind === 'super' ? 5 : 0);
+          const d = unit.position.distanceTo(c.position) - (c.kind === 'super' ? 6 : 0);
           if (d < bestScore) {
             bestScore = d;
             bestCrate = c;
@@ -156,7 +165,7 @@ export class AIController {
           world.jumpUnit(unit);
         }
         world.moveUnitToward(unit, bestCrate.position, dt);
-        if (unit.position.distanceTo(bestCrate.position) < 2.0) {
+        if (unit.position.distanceTo(bestCrate.position) < 2.1) {
           world.pickupCrate(unit, bestCrate);
         }
         return;
@@ -165,40 +174,35 @@ export class AIController {
 
     if (unit.team === 'player' && world.activePlayerUnit && world.activePlayerUnit.id !== unit.id) {
       unit.aiState = 'FOLLOW';
-      if (unit.position.distanceTo(world.activePlayerUnit.position) > 5.0) {
-        world.moveUnitToward(unit, world.activePlayerUnit.position, dt, 0.92);
+      if (unit.position.distanceTo(world.activePlayerUnit.position) > 5.5) {
+        world.moveUnitToward(unit, world.activePlayerUnit.position, dt, 0.94);
       }
     } else if (!enemyBase.destroyed) {
       unit.aiState = 'ATTACK_ENEMY';
-      if (unit.position.distanceTo(enemyBase.corePos) > 11) {
-        world.moveUnitToward(unit, enemyBase.corePos, dt);
-      } else {
-        const toBase = enemyBase.corePos.clone().sub(unit.position);
-        unit.yaw = Math.atan2(toBase.x, toBase.z);
-        world.fireUnit(unit, enemyBase.corePos);
-      }
+      world.moveUnitToward(unit, enemyBase.corePos, dt);
     }
   }
 
-  private findNearestEnemyOrBase(
+  private findVisibleEnemyOrBase(
     from: THREE.Vector3,
     enemyTeam: Team,
     world: AIWorldView
   ): THREE.Vector3 | null {
     let best: THREE.Vector3 | null = null;
-    let bestD = Infinity;
+    let bestD = PLAYER_VISION_RADIUS;
     for (const u of world.units) {
       if (u.alive && u.team === enemyTeam) {
+        const inBush = world.arena.isInsideStealthBush(u.position.x, u.position.z);
         const d = from.distanceTo(u.position);
-        if (d < bestD) {
+        if (d < (inBush ? 6.2 : bestD)) {
           bestD = d;
           best = u.position;
         }
       }
     }
-    const eb = world.arena.bases[enemyTeam];
-    if (!eb.destroyed && from.distanceTo(eb.corePos) < bestD) {
-      best = eb.corePos;
+    if (!best) {
+      const eb = world.arena.bases[enemyTeam];
+      if (!eb.destroyed) return eb.corePos;
     }
     return best;
   }

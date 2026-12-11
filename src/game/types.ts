@@ -71,7 +71,7 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     id: 'commando',
     nameVi: 'Biệt Kích',
     nameEn: 'Commando',
-    descVi: 'Cân bằng công thủ. Kỹ năng: Lướt nhanh & bắn liên thanh 4 giây.',
+    descVi: 'Cân bằng công thủ. Kỹ năng: Lướt nhanh & xả đạn liên thanh 4 giây.',
     skillNameVi: 'XẢ ĐẠN',
     skillCooldown: 8,
     hpBonus: 10,
@@ -83,7 +83,7 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     id: 'medic',
     nameVi: 'Cứu Thương',
     nameEn: 'Medic',
-    descVi: 'Bền bỉ, hỗ trợ đội. Kỹ năng: Hồi +45 Máu cho bản thân & đồng đội quanh mình.',
+    descVi: 'Bền bỉ, hỗ trợ đội. Kỹ năng: Hồi +50 Máu & Lá chắn cho toàn đội quanh mình.',
     skillNameVi: 'HỒI MÁU',
     skillCooldown: 10,
     hpBonus: 25,
@@ -95,7 +95,7 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     id: 'bomber',
     nameVi: 'Pháo Thủ',
     nameEn: 'Bomber',
-    descVi: 'Chuyên phá nhà & xe. Kỹ năng: Ném Siêu Bom nổ lan sát thương lớn.',
+    descVi: 'Chuyên phá nhà & xe. Kỹ năng: Ném Siêu Bom cháy nổ khói lửa diện rộng.',
     skillNameVi: 'SIÊU BOM',
     skillCooldown: 7,
     hpBonus: 20,
@@ -107,7 +107,7 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     id: 'ninja',
     nameVi: 'Đặc Nhiệm',
     nameEn: 'Ninja',
-    descVi: 'Chạy nhanh, nhảy cao leo đồi. Kỹ năng: Phi thân & bắn đạn 3 tia.',
+    descVi: 'Chạy nhanh, nhảy cao vượt sông núi. Kỹ năng: Phi thân & phóng đạn 3 tia.',
     skillNameVi: 'PHI THÂN',
     skillCooldown: 6,
     hpBonus: 0,
@@ -117,7 +117,12 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
   },
 };
 
-export type MissionMode = 'DESTROY_BASE' | 'PROTECT_BIKE' | 'COLLECT_CANS' | 'TANK_VALLEY';
+export type MissionMode =
+  | 'THETAN_BRAWL'
+  | 'DESTROY_BASE'
+  | 'PROTECT_BIKE'
+  | 'COLLECT_CANS'
+  | 'TANK_VALLEY';
 
 export interface CampaignMission {
   id: string;
@@ -131,46 +136,56 @@ export interface CampaignMission {
 
 export const CAMPAIGN_MISSIONS: CampaignMission[] = [
   {
-    id: 'm1_battle_hill',
+    id: 'm0_thetan_brawl',
     stageNum: 1,
-    titleVi: 'Màn 1: Đồi Trung Tâm (Battle Hill)',
-    descVi: 'Nhặt thùng xếp lên bệ, gọi đủ 4 đồng đội và phá sập Căn cứ địch!',
+    titleVi: 'Đấu Trường Sinh Tử (Thetan Brawl)',
+    descVi: 'Mở tầm nhìn trong sương mù, đập Hộp Năng Lượng ăn Sao & Xu, đạt 12 mạng hoặc phá nhà địch!',
+    mode: 'THETAN_BRAWL',
+    timeLimitSec: 480,
+    targetCount: 12,
+  },
+  {
+    id: 'm1_battle_hill',
+    stageNum: 2,
+    titleVi: 'Chiến Dịch 1: Đồi Núi Sương Mù',
+    descVi: 'Vượt sông núi & bụi cỏ, xếp thùng lên bệ 2x2x2 và san phẳng Căn cứ địch!',
     mode: 'DESTROY_BASE',
     timeLimitSec: 600,
   },
   {
     id: 'm2_protect_bike',
-    stageNum: 2,
-    titleVi: 'Màn 2: Bảo Vệ Xe Máy (On Yer Bike)',
-    descVi: 'Bảo vệ chiếc Xe ở sân nhà không bị địch bắn nổ và tiêu diệt căn cứ địch!',
+    stageNum: 3,
+    titleVi: 'Chiến Dịch 2: Hộ Tống Chiến Xa',
+    descVi: 'Bảo vệ chiếc Xe ở sân nhà không bị địch tập kích từ sương mù và phá nhà địch!',
     mode: 'PROTECT_BIKE',
     timeLimitSec: 420,
   },
   {
     id: 'm3_collect_cans',
-    stageNum: 3,
-    titleVi: 'Màn 3: Thu Gom Thùng Rác (Rubbish Rush)',
-    descVi: 'Vừa chiến đấu vừa vác đủ 8 Xô Vàng mang về trạm thu gom nhà mình!',
+    stageNum: 4,
+    titleVi: 'Chiến Dịch 3: Săn Kho Báu Rừng Sông',
+    descVi: 'Mở tầm nhìn tìm đủ 8 Rương Vàng rải rác quanh núi & bờ sông!',
     mode: 'COLLECT_CANS',
     timeLimitSec: 480,
     targetCount: 8,
   },
   {
     id: 'm4_tank_valley',
-    stageNum: 4,
-    titleVi: 'Màn 4: Thung Lũng Xe Tăng (Tank Valley)',
-    descVi: 'Thùng Super rơi liên tục! Xếp đủ 8 thùng (2x2x2) mở Xe Tăng đại chiến!',
+    stageNum: 5,
+    titleVi: 'Chiến Dịch 4: Đại Chiến Thiết Giáp',
+    descVi: 'Thùng Super rơi dồi dào! Ghép 8 thùng (2x2x2) mở Xe Tăng bắn pháo khói lửa!',
     mode: 'TANK_VALLEY',
     timeLimitSec: 600,
   },
 ];
 
 export interface GameSettings {
-  bgmVolume: number; // 0..100
-  sfxVolume: number; // 0..100
+  bgmVolume: number;
+  sfxVolume: number;
   joystickMode: 'FIXED' | 'CLAMPED_FLOAT';
   cameraDistance: 'NEAR' | 'NORMAL' | 'FAR';
   buttonScale: 'NORMAL' | 'LARGE';
+  fogOfWar: boolean;
   shadows: boolean;
   showFps: boolean;
   lang: 'vi' | 'en';
@@ -182,6 +197,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   joystickMode: 'FIXED',
   cameraDistance: 'NORMAL',
   buttonScale: 'NORMAL',
+  fogOfWar: true,
   shadows: true,
   showFps: true,
   lang: 'vi',
@@ -191,7 +207,13 @@ export type RecipeType = 'UNIT' | 'HEAVY_GUN' | 'TANK';
 
 export type SquadOrder = 'GATHER' | 'ATTACK';
 
-export type WeaponType = 'PISTOL' | 'RAPID_BLASTER' | 'GRENADE_LAUNCHER' | 'ROCKET_LAUNCHER';
+export type WeaponType =
+  | 'PISTOL'
+  | 'RAPID_BLASTER'
+  | 'SHOTGUN'
+  | 'GRENADE_LAUNCHER'
+  | 'ROCKET_LAUNCHER'
+  | 'FLAME_CANNON';
 
 export type UnitClass = 'TROOPER' | 'SUPER_TROOPER';
 
@@ -203,7 +225,13 @@ export interface ArenaPlatform {
   halfW: number;
   halfD: number;
   topY: number;
-  blocking: boolean; // true = tall solid wall, false = climbable hill/platform/ramp
+  blocking: boolean;
+}
+
+export interface BushZone {
+  x: number;
+  z: number;
+  radius: number;
 }
 
 export type CrateKind = 'standard' | 'super';
@@ -215,20 +243,21 @@ export interface PadSlot {
 export interface RecipeEvaluation {
   valid: boolean;
   labelVi: string;
-  outcome: 'LIGHT_WEAPON' | 'GRENADE' | 'UNIT' | 'HEAVY_GUN' | 'TANK' | 'NONE';
+  outcome: 'LIGHT_WEAPON' | 'SHOTGUN' | 'GRENADE' | 'UNIT' | 'HEAVY_GUN' | 'TANK' | 'NONE';
   isSuper: boolean;
   crateCount: number;
 }
 
 export interface RadarDot {
-  x: number; // normalized -1..1
-  z: number; // normalized -1..1
+  x: number;
+  z: number;
   kind: 'player' | 'ally' | 'enemy' | 'crate' | 'super' | 'objective';
 }
 
 export interface SquadSlotInfo {
   id: number;
   hpRatio: number;
+  shieldRatio: number;
   isActive: boolean;
   carrying: boolean;
   inTank: boolean;
@@ -248,6 +277,15 @@ export interface HudSnapshot {
   maxUnits: number;
   activeUnitHp: number;
   activeUnitMaxHp: number;
+  activeUnitShield: number;
+  activeUnitMaxShield: number;
+  powerStars: number;
+  inRiver: boolean;
+  inBush: boolean;
+  coinsTotal: number;
+  coinsEarnedMatch: number;
+  playerKills: number;
+  enemyKills: number;
   activeUnitWeapon: string;
   activeUnitAmmo: number;
   skillLabel: string;
@@ -269,7 +307,10 @@ export interface HudSnapshot {
   radarDots: RadarDot[];
 }
 
-export const ARENA_HALF_W = 30;
-export const ARENA_HALF_D = 20;
+// Expanded large map (104 x 72 units!)
+export const ARENA_HALF_W = 52;
+export const ARENA_HALF_D = 36;
 export const MAX_UNITS_PER_TEAM = 4;
-export const BASE_MAX_HP = 1000;
+export const BASE_MAX_HP = 1400;
+export const PLAYER_VISION_RADIUS = 19.5;
+export const ALLY_VISION_RADIUS = 13.5;
