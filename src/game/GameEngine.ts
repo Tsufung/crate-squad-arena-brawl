@@ -2111,6 +2111,18 @@ export class GameEngine implements AIWorldView {
       u.alive = false;
       if (u.carryingCrate) this.dropCrate(u);
       this.spawnSplinterBurst(u.position.clone().setY(u.position.y + 0.8), TEAM_PALETTES[u.paletteId].primaryHex, 12);
+      this.weaponVfx.emitPixelFx(u.team === 'enemy' ? 'crit' : 'shatter', u.position.clone().setY(u.position.y + 0.9), 3.4);
+      this.weaponVfx.emitPixelFx(
+        u.team === 'enemy' ? 'crit' : 'shatter',
+        u.position.clone().setY(u.position.y + 0.9),
+        3.4,
+      );
+      this.weaponVfx.emitPixelFx(
+        u.team === 'enemy' ? 'crit' : 'shatter',
+        u.position.clone().setY(u.position.y + 0.9),
+        3.4,
+      );
+      this.weaponVfx.emitPixelFx(u.team === 'enemy' ? 'crit' : 'shatter', u.position.clone().setY(u.position.y + 0.9), 3.4);
       // Drop Gold Coin + Power Star on elimination!
       this.spawnPickup('COIN', u.position.clone().add(new THREE.Vector3(0.4, 0, 0)));
       if (u.team === 'enemy') {
@@ -2137,6 +2149,10 @@ export class GameEngine implements AIWorldView {
       t.alive = false;
       if (t.driver) this.exitTank(t.driver);
       this.weaponVfx.emitFireExplosion(t.position.clone().setY(1.0), 4.5);
+      this.weaponVfx.emitPixelFx('plasma', t.position.clone().setY(1.3), 5.2);
+      this.weaponVfx.emitPixelFx('plasma', t.position.clone().setY(1.3), 5.2);
+      this.weaponVfx.emitPixelFx('plasma', t.position.clone().setY(1.2), 5.2);
+      this.weaponVfx.emitPixelFx('plasma', t.position.clone().setY(1.2), 5.2);
       this.scene.remove(t.mesh);
       this.sfx.playExplosion();
       if (t.team === 'enemy' && attackerTeam === 'player') {

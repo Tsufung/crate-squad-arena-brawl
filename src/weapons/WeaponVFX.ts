@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PixelFx3D, type CrateSquadPixelFxKind } from './PixelFx3D';
 
 interface VfxParticle {
   mesh: THREE.Mesh;
@@ -14,6 +15,7 @@ interface VfxParticle {
 export class WeaponVFX {
   private scene: THREE.Scene;
   private particles: VfxParticle[] = [];
+  private pixelFx: PixelFx3D;
 
   private sphereGeo = new THREE.SphereGeometry(0.25, 8, 7);
   private chunkGeo = new THREE.BoxGeometry(0.2, 0.15, 0.24);
@@ -21,6 +23,7 @@ export class WeaponVFX {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    this.pixelFx = new PixelFx3D(scene);
   }
 
   public clear(): void {
@@ -28,6 +31,11 @@ export class WeaponVFX {
       this.scene.remove(p.mesh);
     }
     this.particles = [];
+    this.pixelFx.clear();
+  }
+
+  public emitPixelFx(kind: CrateSquadPixelFxKind, pos: THREE.Vector3, worldSize = 4.0): void {
+    this.pixelFx.spawn(kind, pos, worldSize);
   }
 
   /**
@@ -130,6 +138,9 @@ export class WeaponVFX {
    * Full Fire + Billowing Dark Smoke + Dirt/Dust Debris + Shockwave Explosion!
    */
   public emitFireExplosion(center: THREE.Vector3, radius: number): void {
+    // 0. Crisp Pre-Baked 3D PixelFX Explosion Billboard (zero CPU rasterization!)
+    this.pixelFx.spawn('explosion', center, Math.max(3.8, radius * 1.35));
+
     // 1. Ground shockwave scorch ring
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xfacc15,
@@ -154,7 +165,7 @@ export class WeaponVFX {
 
     // 2. Fiery core spheres (yellow -> orange -> red)
     const fireColors = [0xfef08a, 0xf97316, 0xef4444];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 4; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: fireColors[i % fireColors.length],
         transparent: true,
@@ -186,7 +197,7 @@ export class WeaponVFX {
 
     // 3. Rising dark billowing smoke clouds!
     const smokeColors = [0x334155, 0x475569, 0x1e293b];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 5; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: smokeColors[i % smokeColors.length],
         transparent: true,
@@ -244,8 +255,9 @@ export class WeaponVFX {
    * Bullet hit dust & sparks
    */
   public emitBulletImpact(pos: THREE.Vector3): void {
+    this.pixelFx.spawn('spark', pos, 1.85);
     const dustMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.65 });
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const m = new THREE.Mesh(this.sphereGeo, dustMat.clone());
       m.position.copy(pos);
       m.scale.setScalar(0.32);
@@ -292,5 +304,6 @@ export class WeaponVFX {
       kept.push(p);
     }
     this.particles = kept;
+    this.pixelFx.update(dt);
   }
 }
